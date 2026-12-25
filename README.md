@@ -18,7 +18,9 @@ repository is the one place they are maintained from.
 1. **Upstream releases.** The daily `control` workflow reads each
    package's `package.toml`, and when a source has a newer release it
    opens a `chore/upstream` pull request in that repository with the new
-   version and SHA-256, and `release` reset to 1.
+   version and SHA-256, and `release` reset to 1. A package that pins
+   the GL build from `mesa` in `[gl-build]` follows its releases the same
+   way, with `release` raised by one when nothing else moved.
 2. **The pull request builds.** The package's `release` workflow builds
    and tests it on every architecture.
 3. **Green pull requests are merged.** The next `control` run merges every
@@ -60,7 +62,7 @@ replaced, since every bundle released since embeds it.
 
 | File | Holds |
 |------|-------|
-| `package.toml` | `name`, `release`, `arches`, and `[sources.<name>]` with `version`, `url`, `sha256` and `upstream`; `self-update = true` for a package whose bundles update themselves |
+| `package.toml` | `name`, `release`, `arches`, and `[sources.<name>]` with `version`, `url`, `sha256` and `upstream`; `self-update = true` for a package whose bundles update themselves; `[gl-build]` with `version`, `url`, `upstream` and `[gl-build.blake3]` for a package that pins the GL build |
 | `build.sh` | runs as root in a Void Linux (glibc) container, with the onelf release `pkg-release.yml` pins on `PATH`, and writes `dist/` |
 | `test.sh` | optional; runs after `build.sh` in the same container |
 | `update.pub` | the public half of the update key, proposed by the control workflow |

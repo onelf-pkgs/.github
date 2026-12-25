@@ -13,12 +13,24 @@ Each package repository describes its sources in package.toml:
 its releases) or a GitLab project (`gitlab = "host/group/project"`, read
 from its tags), and `tag`, a pattern whose first group is the version.
 
+A package that pins the organization's GL build follows it the same way.
+The BLAKE3 of each architecture comes from that release's notes:
+
+    [gl-build]
+    version = "26.3.0-1"
+    url = "https://github.com/onelf-pkgs/mesa/releases/download/v{version}/gl-{arch}.onelf"
+    upstream = { github = "onelf-pkgs/mesa", tag = "^v([0-9.]+-[0-9]+)$" }
+
+    [gl-build.blake3]
+    x86_64 = "..."
+
 Usage:
     upstream.py latest <package.toml>   print `<source> <current> <latest>`
     upstream.py bump <package.toml>     move every source to its latest
                                         release, print what moved
 
-A bump downloads the new source to hash it and resets `release` to 1.
+A bump downloads each new source to hash it. It resets `release` to 1
+when the package's own version moved, and raises it by one otherwise.
 """
 
 import hashlib
@@ -38,15 +50,19 @@ def get(url, headers=None):
 
 
 def version_key(version):
-    return tuple(int(part) for part in version.split("."))
+    return tuple(int(part) for part in re.split(r"[.-]", version))
 
 
-def github_tags(repo):
+def github(path):
     headers = {"Accept": "application/vnd.github+json"}
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    releases = get(f"https://api.github.com/repos/{repo}/releases?per_page=100", headers)
+    return get(f"https://api.github.com/repos/{path}", headers)
+
+
+def github_tags(repo):
+    releases = github(f"{repo}/releases?per_page=100")
     return [r["tag_name"] for r in releases if not r["draft"] and not r["prerelease"]]
 
 
@@ -86,14 +102,27 @@ def sha256_of(url):
     return digest.hexdigest()
 
 
-def outdated(path):
-    with open(path, "rb") as f:
-        package = tomllib.load(f)
-    for name, source in package.get("sources", {}).items():
-        if "upstream" not in source:
-            continue
-        newest = latest(source["upstream"])
-        yield name, source, newest
+def blake3_of(pin, version):
+    """Yield each pinned architecture with the BLAKE3 the release notes
+    of `version` list for its file."""
+    notes = github(f"{pin['upstream']['github']}/releases/tags/v{version}")["body"]
+    hashes = dict(re.findall(r"^\| `(.+?)` \| `([0-9a-f]{64})` \|", notes, re.M))
+    for arch in pin["blake3"]:
+        file = pin["url"].rsplit("/", 1)[1].replace("{arch}", arch)
+        if file not in hashes:
+            raise SystemExit(f"the notes of v{version} list no BLAKE3 for {file}")
+        yield arch, hashes[file]
+
+
+def followed(package):
+    """Yield the section, table and latest version of everything in the
+    package that names an upstream."""
+    tables = {f"sources.{name}": source
+              for name, source in package.get("sources", {}).items()}
+    tables["gl-build"] = package.get("gl-build", {})
+    for section, table in tables.items():
+        if "upstream" in table:
+            yield section, table, latest(table["upstream"])
 
 
 def set_in_section(text, section, key, value):
@@ -117,24 +146,31 @@ def main():
         raise SystemExit(__doc__)
     command, path = sys.argv[1], sys.argv[2]
 
-    if command == "latest":
-        for name, source, newest in outdated(path):
-            print(name, source["version"], newest)
-        return
-
     with open(path) as f:
         text = f.read()
-    moved = False
-    for name, source, newest in outdated(path):
-        if version_key(newest) <= version_key(source["version"]):
+    package = tomllib.loads(text)
+
+    if command == "latest":
+        for section, table, newest in followed(package):
+            print(section.removeprefix("sources."), table["version"], newest)
+        return
+
+    moved = set()
+    for section, table, newest in followed(package):
+        if version_key(newest) <= version_key(table["version"]):
             continue
-        url = source["url"].replace("{version}", newest)
-        text = set_in_section(text, f"sources.{name}", "version", f'"{newest}"')
-        text = set_in_section(text, f"sources.{name}", "sha256", f'"{sha256_of(url)}"')
-        print(f"{name} {source['version']} -> {newest}")
-        moved = True
+        text = set_in_section(text, section, "version", f'"{newest}"')
+        if "blake3" in table:
+            for arch, digest in blake3_of(table, newest):
+                text = set_in_section(text, f"{section}.blake3", arch, f'"{digest}"')
+        else:
+            url = table["url"].replace("{version}", newest)
+            text = set_in_section(text, section, "sha256", f'"{sha256_of(url)}"')
+        print(f"{section.removeprefix('sources.')} {table['version']} -> {newest}")
+        moved.add(section)
     if moved:
-        text = re.sub(r"^release\s*=.*$", "release = 1", text, count=1, flags=re.M)
+        release = 1 if f"sources.{package['name']}" in moved else package["release"] + 1
+        text = re.sub(r"^release\s*=.*$", f"release = {release}", text, count=1, flags=re.M)
         with open(path, "w") as f:
             f.write(text)
 
