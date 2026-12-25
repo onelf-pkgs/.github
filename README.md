@@ -71,6 +71,8 @@ replaced, since every bundle released since embeds it.
 The source named like the package gives the version. `build/cache` is
 kept between runs for anything slower to build than the package itself.
 Raise `release` by hand when the recipe changes and the sources do not.
+A push to `main` that leaves both the version and `release` alone builds
+nothing; pull requests and manual runs always build.
 
 To add one, create the repository in the organization, set it to merge
 pull requests by squash only, titled by the pull request, as every

@@ -20,8 +20,9 @@ name: pkg-release
 #                 .onelf with the secret half, ONELF_SIGNING_KEY in the
 #                 repository's `release` environment
 #
-# The release is tagged v<version>-<release>. A pull request, or a push
-# whose tag already exists, builds and tests without releasing.
+# The release is tagged v<version>-<release>. A pull request or a manual
+# run always builds and tests. A push builds only when its tag has no
+# release yet, so moving a version or raising `release` is what starts one.
 #
 # The organization makes published releases immutable: nothing can be
 # added to one, and its tag can never be used again. The release is
@@ -84,6 +85,7 @@ jobs:
   build:
     name: build ${{ matrix.arch }}
     needs: prepare
+    if: github.event_name != 'push' || needs.prepare.outputs.publish == 'true'
     runs-on: ${{ matrix.os }}
     # Void's official image covers every architecture with one index.
     container:
